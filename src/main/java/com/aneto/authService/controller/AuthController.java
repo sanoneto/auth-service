@@ -5,6 +5,7 @@ import com.aneto.authService.dto.request.PasswordResetRequest;
 import com.aneto.authService.dto.request.UpdateUserRequest;
 import com.aneto.authService.dto.request.UserCredentialsRequest;
 import com.aneto.authService.dto.response.LoginResponse;
+import com.aneto.authService.dto.response.UserNotificationContactDTO;
 import com.aneto.authService.mapper.RequestMapper;
 import com.aneto.authService.models.Users;
 import com.aneto.authService.service.AuthService;
@@ -255,5 +256,41 @@ public class AuthController {
     public ResponseEntity<?> getTelegramChatId(@PathVariable String username) {
         String chatId = authService.obterTelegramChatId(username);
         return (chatId == null) ? ResponseEntity.noContent().build() : ResponseEntity.ok(chatId);
+    }
+
+    @Operation(summary = "Obtém dados de contacto para notificações do utilizador")
+    @PreAuthorize("hasAnyRole('ADMIN','INTERNAL')")
+    @GetMapping("/notificacao-contacto/{username}")
+    public ResponseEntity<UserNotificationContactDTO> obterContactoNotificacao(@PathVariable String username) {
+        try {
+            Users user = authService.findPorUsername(username);
+            return ResponseEntity.ok(new UserNotificationContactDTO(
+                    user.getUsername(),
+                    user.getEmail(),
+                    user.getTelegramChatId(),
+                    user.getRole() != null ? user.getRole().name() : "USER"
+            ));
+        } catch (Exception e) {
+            return ResponseEntity.notFound().build();
+        }
+    }
+
+    @Operation(summary = "Lista contactos de notificação dos administradores")
+    @PreAuthorize("hasAnyRole('ADMIN','INTERNAL')")
+    @GetMapping("/admins-contacto")
+    public ResponseEntity<List<UserNotificationContactDTO>> listarAdminsContacto() {
+        List<UserNotificationContactDTO> admins = authService.findAll().stream()
+                .filter(u -> u.role() != null && u.role().toUpperCase().contains("ADMIN"))
+                .map(u -> {
+                    Users full = authService.findPorUsername(u.username());
+                    return new UserNotificationContactDTO(
+                            full.getUsername(),
+                            full.getEmail(),
+                            full.getTelegramChatId(),
+                            "ADMIN"
+                    );
+                })
+                .toList();
+        return ResponseEntity.ok(admins);
     }
 }

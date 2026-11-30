@@ -5,6 +5,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
+import org.springframework.lang.NonNull;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -20,11 +21,17 @@ public class InternalKeyFilter extends OncePerRequestFilter {
     private final String internalKey;
 
     @Override
-    protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res,
-                                    FilterChain chain) throws ServletException, IOException {
+    protected void doFilterInternal(@NonNull HttpServletRequest req,
+                                    @NonNull HttpServletResponse res,
+                                    @NonNull FilterChain chain) throws ServletException, IOException {
         String sent = req.getHeader("X-Internal-Key");
+        String uri = req.getRequestURI();
+        boolean isAllowedInternalUri = uri.startsWith("/api/auth/telegram-id/")
+                || uri.startsWith("/api/auth/notificacao-contacto/")
+                || uri.startsWith("/api/auth/admins-contacto");
+
         if (internalKey != null && !internalKey.isBlank() && sent != null
-                && req.getRequestURI().startsWith("/api/auth/telegram-id/")
+                && isAllowedInternalUri
                 && MessageDigest.isEqual(
                 internalKey.getBytes(StandardCharsets.UTF_8),
                 sent.getBytes(StandardCharsets.UTF_8))) {
