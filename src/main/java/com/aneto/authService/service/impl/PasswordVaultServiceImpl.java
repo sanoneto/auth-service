@@ -5,32 +5,128 @@ import com.aneto.authService.dto.response.VaultEntryResponse;
 import com.aneto.authService.enums.UserRole;
 import com.aneto.authService.exception.ResourceNotFoundException;
 import com.aneto.authService.models.PasswordVaultEntry;
-
 import com.aneto.authService.models.Users;
 import com.aneto.authService.repository.PasswordVaultRepository;
 import com.aneto.authService.repository.UsersRepository;
 import com.aneto.authService.security.VaultCryptoUtil;
 import com.aneto.authService.service.PasswordVaultService;
 import jakarta.transaction.Transactional;
-import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
 
+import java.text.Normalizer;
 import java.time.LocalDateTime;
-import java.util.List;
-import java.util.Locale;
-import java.util.UUID;
+import java.util.*;
 
+@Slf4j
 @Service
-@RequiredArgsConstructor
 public class PasswordVaultServiceImpl implements PasswordVaultService {
 
     private static final String GROUP_NAME = "Dashboards";
     private static final String SUBMODULE_KEY = "Dashboards:Cofre de Senhas";
 
+    private static final Set<String> DIRECT_VAULT_ALIASES = Set.of(
+            "DASHBOARDS:COFRE_DE_SENHAS",
+            "DASHBOARDS:COFRE_SENHAS",
+            "COFRE_DE_SENHAS",
+            "COFRE_SENHAS",
+            "PASSWORD_VAULT",
+            "PASSWORDVAULT",
+            "VAULT",
+            "SUITE_COMPLETA",
+            "DASHBOARDS_UTILIDADES",
+            "PRO_MENSAL",
+            "PRO_ANUAL",
+            "PROACT_ALL_IN_ONE"
+    );
+
     private final PasswordVaultRepository vaultRepository;
     private final UsersRepository usersRepository;
     private final VaultCryptoUtil cryptoUtil;
+    private final RestClient billingRestClient;
+
+    public PasswordVaultServiceImpl(
+            PasswordVaultRepository vaultRepository,
+            UsersRepository usersRepository,
+            VaultCryptoUtil cryptoUtil,
+            @Value("${billing.service.url:http://localhost:8084}") String billingServiceUrl
+    ) {
+        this.vaultRepository = vaultRepository;
+        this.usersRepository = usersRepository;
+        this.cryptoUtil = cryptoUtil;
+        this.billingRestClient = RestClient.builder()
+                .baseUrl(billingServiceUrl)
+                .defaultHeader(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
+                .build();
+    }
+
+    private String normalizeToken(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String withoutAccents = Normalizer.normalize(raw.trim(), Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "");
+        return withoutAccents
+                .toUpperCase(Locale.ROOT)
+                .replaceAll("\\s*:\\s*", ":")
+                .replaceAll("[\\s-]+", "_");
+    }
+
+    private boolean hasActiveVaultSubscription(Users user) {
+        if (user == null || user.getPublicId() == null) {
+            return false;
+        }
+
+        try {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> sub = billingRestClient.get()
+                    .uri("/api/v1/billing/subscription/{publicId}", user.getPublicId())
+                    .retrieve()
+                    .body(Map.class);
+
+            if (sub == null) {
+                return false;
+            }
+
+            boolean hasSubscription = Boolean.TRUE.equals(sub.get("hasSubscription"));
+            String status = Objects.toString(sub.get("status"), "").trim().toUpperCase(Locale.ROOT);
+            boolean activeStatus = hasSubscription || "ACTIVE".equals(status) || "TRIALING".equals(status);
+            if (!activeStatus) {
+                return false;
+            }
+
+            List<String> candidateCodes = new ArrayList<>();
+            Object moduleCode = sub.get("moduleCode");
+            if (moduleCode instanceof String s && !s.isBlank()) {
+                candidateCodes.add(s);
+            }
+            Object planCode = sub.get("planCode");
+            if (planCode instanceof String s && !s.isBlank()) {
+                candidateCodes.add(s);
+            }
+            Object activeModuleCodes = sub.get("activeModuleCodes");
+            if (activeModuleCodes instanceof Collection<?> col) {
+                for (Object item : col) {
+                    if (item instanceof String s && !s.isBlank()) {
+                        candidateCodes.add(s);
+                    }
+                }
+            }
+
+            return candidateCodes.stream()
+                    .map(this::normalizeToken)
+                    .anyMatch(DIRECT_VAULT_ALIASES::contains);
+        } catch (Exception ex) {
+            log.warn("Não foi possível consultar subscrição no billing-service para {}: {}",
+                    user.getUsername(), ex.getMessage());
+            return false;
+        }
+    }
 
     private void assertVaultPermission(String username) {
         Users user = usersRepository.findByUsername(username.trim().toLowerCase(Locale.ROOT))
@@ -41,17 +137,24 @@ public class PasswordVaultServiceImpl implements PasswordVaultService {
         }
 
         List<String> modules = user.getAllowedModules();
-        if (modules == null) {
-            throw new AccessDeniedException("Acesso ao Cofre de Senhas não atribuído.");
+        boolean hasExplicitSubmodule = modules != null && modules.stream()
+                .filter(m -> m != null && !m.isBlank())
+                .anyMatch(m -> m.trim().equalsIgnoreCase(SUBMODULE_KEY)
+                        || DIRECT_VAULT_ALIASES.contains(normalizeToken(m)));
+
+        boolean hasAnyGranularDashboard = modules != null && modules.stream()
+                .filter(m -> m != null && !m.isBlank())
+                .anyMatch(m -> m.trim().startsWith(GROUP_NAME + ":"));
+
+        boolean hasLegacyGroup = !hasAnyGranularDashboard && modules != null && modules.stream()
+                .filter(m -> m != null && !m.isBlank())
+                .anyMatch(m -> m.trim().equalsIgnoreCase(GROUP_NAME));
+
+        if (hasExplicitSubmodule || hasLegacyGroup || hasActiveVaultSubscription(user)) {
+            return;
         }
 
-        boolean hasExplicitSubmodule = modules.contains(SUBMODULE_KEY);
-        boolean hasAnyGranularDashboard = modules.stream().anyMatch(m -> m.startsWith(GROUP_NAME + ":"));
-        boolean hasLegacyGroup = !hasAnyGranularDashboard && modules.contains(GROUP_NAME);
-
-        if (!hasExplicitSubmodule && !hasLegacyGroup) {
-            throw new AccessDeniedException("Acesso ao Cofre de Senhas não atribuído pelo administrador.");
-        }
+        throw new AccessDeniedException("Acesso ao Cofre de Senhas não atribuído.");
     }
 
     private VaultEntryResponse toResponse(PasswordVaultEntry entity) {
