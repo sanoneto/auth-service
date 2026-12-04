@@ -3,41 +3,41 @@ package com.aneto.authService.config;
 import org.springframework.amqp.core.*;
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
 import org.springframework.amqp.support.converter.MessageConverter;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-
-// ... (Outros imports)
 
 @Configuration
 public class RabbitMQConfig {
 
-    // 🔑 CORREÇÃO: Defina a constante da fila como public static final
     public static final String EMAIL_QUEUE = "email.queue";
     public static final String EMAIL_EXCHANGE = "email.exchange";
     public static final String EMAIL_ROUTING_KEY = "email.send";
 
+    public static final String BILLING_MODULE_ACCESS_QUEUE = "billing.module.access.queue";
+    public static final String BILLING_EXCHANGE = "billing.exchange";
+    public static final String BILLING_MODULE_ACCESS_ROUTING_KEY = "billing.module.access";
 
-    @Bean("rabbitJsonConverter") // Dê um nome específico ao bean
+    @Bean("rabbitJsonConverter")
     public MessageConverter jsonMessageConverter() {
         return new Jackson2JsonMessageConverter();
     }
 
-    // 1. Declaração da Queue (Fila)
-    @Bean
+    // 1. E-mail
+    @Bean("emailQueue")
     public Queue emailQueue() {
-        // Usa a constante para garantir consistência
         return new Queue(EMAIL_QUEUE, true);
     }
 
-    // 2. Declaração do Exchange (Trocador)
-    @Bean
+    @Bean("emailExchange")
     public Exchange emailExchange() {
         return new DirectExchange(EMAIL_EXCHANGE, true, false);
     }
 
-    // 3. Vinculação (Binding)
     @Bean
-    public Binding bindingEmail(Queue emailQueue, Exchange emailExchange) {
+    public Binding bindingEmail(
+            @Qualifier("emailQueue") Queue emailQueue,
+            @Qualifier("emailExchange") Exchange emailExchange) {
         return BindingBuilder
                 .bind(emailQueue)
                 .to(emailExchange)
@@ -45,5 +45,25 @@ public class RabbitMQConfig {
                 .noargs();
     }
 
-    // ... (Outras configurações, se houver)
+    // 2. Billing -> Acesso a Módulos
+    @Bean("billingModuleAccessQueue")
+    public Queue billingModuleAccessQueue() {
+        return new Queue(BILLING_MODULE_ACCESS_QUEUE, true);
+    }
+
+    @Bean("billingExchange")
+    public Exchange billingExchange() {
+        return new DirectExchange(BILLING_EXCHANGE, true, false);
+    }
+
+    @Bean
+    public Binding bindingBillingModuleAccess(
+            @Qualifier("billingModuleAccessQueue") Queue billingModuleAccessQueue,
+            @Qualifier("billingExchange") Exchange billingExchange) {
+        return BindingBuilder
+                .bind(billingModuleAccessQueue)
+                .to(billingExchange)
+                .with(BILLING_MODULE_ACCESS_ROUTING_KEY)
+                .noargs();
+    }
 }
