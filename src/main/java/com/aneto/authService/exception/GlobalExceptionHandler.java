@@ -27,7 +27,6 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(RuntimeException.class)
     public ResponseEntity<ErrorResponse> handleRuntimeException(RuntimeException e) {
-        // Exceções do Spring com estado próprio (ex: ResponseStatusException) mantêm o seu código HTTP
         if (e instanceof org.springframework.web.ErrorResponse springError) {
             log.warn("Erro HTTP {}: {}", springError.getStatusCode().value(), e.getMessage());
             return build(springError.getStatusCode(), e.getMessage());
@@ -38,37 +37,34 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ErrorResponse> handleIllegalArgumentException(IllegalArgumentException e) {
-        log.error("Argumento inválido: {}", e.getMessage());
+        log.warn("Argumento inválido: {}", e.getMessage());
         return build(HttpStatus.BAD_REQUEST, e.getMessage());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<Map<String, String>> handleValidationExceptions(MethodArgumentNotValidException ex) {
+    public ResponseEntity<?> handleValidationExceptions(MethodArgumentNotValidException ex) {
         Map<String, String> errors = new HashMap<>();
         ex.getBindingResult().getAllErrors().forEach((error) -> {
             String fieldName = ((FieldError) error).getField();
             String errorMessage = error.getDefaultMessage();
             errors.put(fieldName, errorMessage);
         });
-        log.error("Erro de validação: {}", errors);
+        log.warn("Erro de validação: {}", errors);
         return ResponseEntity.badRequest().body(errors);
     }
 
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ErrorResponse> handleAccessDeniedException(AccessDeniedException e) {
-        log.error("Acesso negado: {}", e.getMessage());
+        log.warn("Acesso negado: {}", e.getMessage());
         return build(HttpStatus.FORBIDDEN, "Acesso negado: " + e.getMessage());
     }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleGenericException(Exception e) {
-        // Exceções do Spring MVC (método não suportado, rota inexistente, media type inválido, ...)
-        // trazem o código HTTP correto (405, 404, 415, ...) em vez de 500
         if (e instanceof org.springframework.web.ErrorResponse springError) {
             log.warn("Erro HTTP GenericException {}: {}", springError.getStatusCode().value(), e.getMessage());
             return build(springError.getStatusCode(), e.getMessage());
         }
-        // Não expor detalhes internos ao cliente; o stack trace fica no log
         log.error("Erro inesperado: {}", e.getMessage(), e);
         return build(HttpStatus.INTERNAL_SERVER_ERROR, "Erro interno do servidor.");
     }
@@ -85,7 +81,6 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.FORBIDDEN, "Esta conta ainda não foi ativada. Verifique o seu e-mail.");
     }
 
-    // Restantes falhas de autenticação (ex: UsernameNotFoundException) → 401 em vez de 400
     @ExceptionHandler(AuthenticationException.class)
     public ResponseEntity<ErrorResponse> handleAuthentication(AuthenticationException e) {
         log.warn("Falha de autenticação: {}", e.getMessage());
@@ -124,8 +119,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(SecurityException.class)
     public ResponseEntity<ErrorResponse> handleSecurityException(SecurityException e) {
-        log.error("Violação de segurança (Código de convite): {}", e.getMessage());
-        return build(HttpStatus.FORBIDDEN, e.getMessage()); // Mensagem: "Código de autorização inválido..."
+        log.warn("Violação de segurança (Código de convite): {}", e.getMessage());
+        return build(HttpStatus.FORBIDDEN, e.getMessage());
     }
 
     @ExceptionHandler(ResourceNotFoundException.class)

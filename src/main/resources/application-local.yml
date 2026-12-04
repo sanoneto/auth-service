@@ -88,3 +88,12 @@ telegram:
 
 internal:
   api-key: ${INTERNAL_API_KEY:local-internal-secret-key-2026}
+
+logging:
+  level:
+    org.hibernate.SQL: WARN
+    org.hibernate.orm.jdbc.bind: WARN
+
+billing:
+  service:
+    url: ${BILLING_SERVICE_URL:http://localhost:8084}
