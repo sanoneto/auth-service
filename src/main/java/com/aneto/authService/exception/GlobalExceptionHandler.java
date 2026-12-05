@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -13,11 +14,13 @@ import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.client.ResourceAccessException;
 
-import java.util.HashMap;
+import java.net.ConnectException;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @RestControllerAdvice
@@ -28,120 +31,149 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(RuntimeException.class)
     public ResponseEntity<ErrorResponse> handleRuntimeException(RuntimeException e) {
         if (e instanceof org.springframework.web.ErrorResponse springError) {
-            log.warn("Erro HTTP {}: {}", springError.getStatusCode().value(), e.getMessage());
-            return build(springError.getStatusCode(), e.getMessage());
+            log.warn("Erro HTTP {}: {}", springError.getStatusCode().value(), sanitizeLog(e.getMessage()));
+            return build(springError.getStatusCode(), "Pedido inválido.");
         }
-        log.error("Erro de runtime: {}", e.getMessage(), e);
-        return build(HttpStatus.BAD_REQUEST, e.getMessage());
+        log.error("Erro de runtime: {}", sanitizeLog(e.getMessage()), e);
+        return build(HttpStatus.BAD_REQUEST, "Pedido inválido.");
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ErrorResponse> handleIllegalArgumentException(IllegalArgumentException e) {
-        log.warn("Argumento inválido: {}", e.getMessage());
-        return build(HttpStatus.BAD_REQUEST, e.getMessage());
+        log.warn("Argumento inválido: {}", sanitizeLog(e.getMessage()));
+        return build(HttpStatus.BAD_REQUEST, "Parâmetro ou argumento inválido.");
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<?> handleValidationExceptions(MethodArgumentNotValidException ex) {
-        Map<String, String> errors = new HashMap<>();
-        ex.getBindingResult().getAllErrors().forEach((error) -> {
-            String fieldName = ((FieldError) error).getField();
-            String errorMessage = error.getDefaultMessage();
-            errors.put(fieldName, errorMessage);
-        });
-        log.warn("Erro de validação: {}", errors);
-        return ResponseEntity.badRequest().body(errors);
+        Map<String, String> errors = new LinkedHashMap<>();
+        for (FieldError fieldError : ex.getBindingResult().getFieldErrors()) {
+            String safeField = sanitizeToken(fieldError.getField());
+            errors.put(safeField, "Valor inválido para o campo.");
+        }
+        log.warn("Erro de validação em {} campo(s)", errors.size());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(errors);
     }
 
     @ExceptionHandler(AccessDeniedException.class)
-    public ResponseEntity<ErrorResponse> handleAccessDeniedException(AccessDeniedException e) {
-        log.warn("Acesso negado: {}", e.getMessage());
-        return build(HttpStatus.FORBIDDEN, "Acesso negado: " + e.getMessage());
-    }
-
-    @ExceptionHandler(Exception.class)
-    public ResponseEntity<ErrorResponse> handleGenericException(Exception e) {
-        if (e instanceof org.springframework.web.ErrorResponse springError) {
-            log.warn("Erro HTTP GenericException {}: {}", springError.getStatusCode().value(), e.getMessage());
-            return build(springError.getStatusCode(), e.getMessage());
-        }
-        log.error("Erro inesperado: {}", e.getMessage(), e);
-        return build(HttpStatus.INTERNAL_SERVER_ERROR, "Erro interno do servidor.");
+    public ResponseEntity<?> handleAccessDenied(AccessDeniedException ex) {
+        log.warn("Access denied for authenticated request");
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("error", "Access Denied");
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body);
     }
 
     @ExceptionHandler(BadCredentialsException.class)
     public ResponseEntity<ErrorResponse> handleBadCredentials(BadCredentialsException e) {
-        log.warn("Falha de BadCredentials: {}", e.getMessage());
-        return build(HttpStatus.UNAUTHORIZED, "Falha de BadCredentials: " + e.getMessage());
+        log.warn("Falha de BadCredentials: {}", sanitizeLog(e.getMessage()));
+        return build(HttpStatus.UNAUTHORIZED, "Credenciais inválidas.");
     }
 
     @ExceptionHandler(DisabledException.class)
     public ResponseEntity<ErrorResponse> handleDisabled(DisabledException e) {
-        log.warn("Tentativa de login com conta não ativada: {}", e.getMessage());
+        log.warn("Tentativa de login com conta não ativada: {}", sanitizeLog(e.getMessage()));
         return build(HttpStatus.FORBIDDEN, "Esta conta ainda não foi ativada. Verifique o seu e-mail.");
     }
 
     @ExceptionHandler(AuthenticationException.class)
     public ResponseEntity<ErrorResponse> handleAuthentication(AuthenticationException e) {
-        log.warn("Falha de autenticação: {}", e.getMessage());
-        return build(HttpStatus.UNAUTHORIZED, "Falha de autenticação: " + e.getMessage());
+        log.warn("Falha de autenticação: {}", sanitizeLog(e.getMessage()));
+        return build(HttpStatus.UNAUTHORIZED, "Falha de autenticação.");
     }
 
     @ExceptionHandler(ResourceAccessException.class)
     public ResponseEntity<ErrorResponse> handleResourceAccess(ResourceAccessException e) {
-        log.warn("Falha ao aceder a serviço externo: {}", e.getMessage());
+        log.warn("Falha ao aceder a serviço externo: {}", sanitizeLog(e.getMessage()));
         return build(HttpStatus.SERVICE_UNAVAILABLE, "Serviço externo indisponível. Tente novamente mais tarde.");
     }
 
-    @ExceptionHandler(java.net.ConnectException.class)
-    public ResponseEntity<ErrorResponse> handleConnectException(java.net.ConnectException e) {
-        log.warn("Falha de conexão: {}", e.getMessage());
+    @ExceptionHandler(ConnectException.class)
+    public ResponseEntity<ErrorResponse> handleConnectException(ConnectException e) {
+        log.warn("Falha de conexão: {}", sanitizeLog(e.getMessage()));
         return build(HttpStatus.SERVICE_UNAVAILABLE, "Serviço remoto indisponível. Tente novamente mais tarde.");
     }
 
     @ExceptionHandler(UserNotFoundException.class)
     public ResponseEntity<ErrorResponse> handleUserNotFound(UserNotFoundException e) {
-        log.warn("Utilizador não encontrado: {}", e.getMessage());
-        return build(HttpStatus.NOT_FOUND, e.getMessage());
+        log.warn("Utilizador não encontrado: {}", sanitizeLog(e.getMessage()));
+        return build(HttpStatus.NOT_FOUND, "Utilizador não encontrado.");
     }
 
     @ExceptionHandler(InvalidTokenException.class)
     public ResponseEntity<ErrorResponse> handleInvalidToken(InvalidTokenException e) {
-        log.warn("Token inválido ou expirado: {}", e.getMessage());
-        return build(HttpStatus.UNAUTHORIZED, "Token inválido ou expirado. " + e.getMessage());
+        log.warn("Token inválido ou expirado: {}", sanitizeLog(e.getMessage()));
+        return build(HttpStatus.UNAUTHORIZED, "Token inválido ou expirado.");
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ErrorResponse> handleDataIntegrityViolation(DataIntegrityViolationException e) {
-        log.warn("Violação de integridade de dados: {}", e.getMessage());
+        log.warn("Violação de integridade de dados: {}", sanitizeLog(e.getMessage()));
         return build(HttpStatus.CONFLICT, "Os dados já existem ou violam uma restrição.");
     }
 
     @ExceptionHandler(SecurityException.class)
     public ResponseEntity<ErrorResponse> handleSecurityException(SecurityException e) {
-        log.warn("Violação de segurança (Código de convite): {}", e.getMessage());
-        return build(HttpStatus.FORBIDDEN, e.getMessage());
+        log.warn("Violação de segurança: {}", sanitizeLog(e.getMessage()));
+        return build(HttpStatus.FORBIDDEN, "Operação não permitida.");
     }
 
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<ErrorResponse> handleResourceNotFound(ResourceNotFoundException e) {
-        log.warn("Recurso não encontrado: {}", e.getMessage());
-        return build(HttpStatus.NOT_FOUND, e.getMessage());
+        log.warn("Recurso não encontrado: {}", sanitizeLog(e.getMessage()));
+        return build(HttpStatus.NOT_FOUND, "Recurso não encontrado.");
     }
 
     @ExceptionHandler(ConflictException.class)
     public ResponseEntity<ErrorResponse> handleConflict(ConflictException e) {
-        log.warn("Conflito: {}", e.getMessage());
-        return build(HttpStatus.CONFLICT, e.getMessage());
+        log.warn("Conflito: {}", sanitizeLog(e.getMessage()));
+        return build(HttpStatus.CONFLICT, "Conflito com o estado atual do recurso.");
     }
 
-    @ExceptionHandler(org.springframework.web.bind.MissingServletRequestParameterException.class)
-    public ResponseEntity<ErrorResponse> handleMissingParam(
-            org.springframework.web.bind.MissingServletRequestParameterException ex) {
-        return build(HttpStatus.BAD_REQUEST, "Parâmetro em falta: " + ex.getParameterName());
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ErrorResponse> handleMissingParam(MissingServletRequestParameterException ex) {
+        String safeParam = sanitizeToken(ex.getParameterName());
+        log.warn("Parâmetro em falta: {}", safeParam);
+        return build(HttpStatus.BAD_REQUEST, "Parâmetro obrigatório em falta: " + safeParam);
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ErrorResponse> handleGenericException(Exception e) {
+        if (e instanceof org.springframework.web.ErrorResponse springError) {
+            log.warn("Erro HTTP GenericException {}: {}", springError.getStatusCode().value(), sanitizeLog(e.getMessage()));
+            return build(springError.getStatusCode(), "Erro ao processar o pedido.");
+        }
+        log.error("Erro inesperado: {}", sanitizeLog(e.getMessage()), e);
+        return build(HttpStatus.INTERNAL_SERVER_ERROR, "Erro interno do servidor.");
     }
 
     private ResponseEntity<ErrorResponse> build(HttpStatusCode status, String message) {
-        return ResponseEntity.status(status).body(new ErrorResponse(message, status.value()));
+        return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new ErrorResponse(message, status.value()));
+    }
+
+    private String sanitizeLog(String input) {
+        if (input == null) {
+            return "";
+        }
+        return input.replaceAll("[\\r\\n\\t]", "_");
+    }
+
+    private String sanitizeToken(String value) {
+        if (value == null) {
+            return "unknown";
+        }
+        return value.replaceAll("[^a-zA-Z0-9._-]", "_");
+    }
+
+    private String sanitizePath(String uri) {
+        if (uri == null) {
+            return "";
+        }
+        return uri.replaceAll("[^a-zA-Z0-9/_-]", "_");
     }
 }
