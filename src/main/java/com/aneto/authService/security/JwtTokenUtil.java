@@ -28,6 +28,8 @@ public class JwtTokenUtil {
     private SecretKey finalKey;
     private static final String ROLES_CLAIM = "roles";
 
+    private static final String USER_PUBLIC_ID_CLAIM = "userPublicId";
+
     @PostConstruct
     public void init() {
         if (secret == null || secret.length() < 32) {
@@ -38,6 +40,25 @@ public class JwtTokenUtil {
         log.info("JwtTokenUtil inicializado com sucesso.");
     }
 
+    public String generateToken(String username, List<String> roles, String userPublicId) {
+        if (finalKey == null) {
+            throw new IllegalStateException("Chave JWT não inicializada.");
+        }
+
+        var builder = Jwts.builder()
+                .setSubject(username)
+                .claim(ROLES_CLAIM, roles);
+
+        if (userPublicId != null && !userPublicId.isBlank()) {
+            builder.claim(USER_PUBLIC_ID_CLAIM, userPublicId.trim());
+        }
+
+        return builder
+                .setIssuedAt(new Date())
+                .setExpiration(new Date(System.currentTimeMillis() + expiration))
+                .signWith(finalKey)
+                .compact();
+    }
     public String generateToken(String username, List<String> roles) {
         if (finalKey == null) {
             throw new IllegalStateException("Chave JWT não inicializada.");
