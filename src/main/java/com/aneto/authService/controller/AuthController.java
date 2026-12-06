@@ -67,9 +67,18 @@ public class AuthController {
 
     @Operation(summary = "Realiza o logout do utilizador")
     @PostMapping("/logout/{publicId}")
-    public ResponseEntity<?> logout(@PathVariable String publicId, Authentication authentication) {
-        Users usuario = authService.findPorUsername(authentication.getName());
-        if (!usuario.getPublicId().toString().equalsIgnoreCase(publicId)) {
+    public ResponseEntity<?> logout(
+            @PathVariable String publicId,
+            @RequestHeader(value = "X-User-Name", required = false) String authUsername,
+            Authentication authentication) {
+
+        if (authentication == null || authentication.getName() == null || authentication.getName().isBlank()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Sessão não autenticada.");
+        }
+
+        Users usuario = resolveAuthenticatedUser(authentication.getName(), authUsername);
+
+        if (usuario.getPublicId() == null || !usuario.getPublicId().toString().equalsIgnoreCase(publicId)) {
             log.warn("Utilizador {} tentou fazer logout do publicId {}", usuario.getUsername(), publicId);
             throw new AccessDeniedException("Não pode terminar a sessão de outro utilizador.");
         }
@@ -78,6 +87,18 @@ public class AuthController {
 
         log.info("Utilizador com PublicID {} realizou logout.", publicId);
         return ResponseEntity.ok("Logout efetuado com sucesso.");
+    }
+
+    private Users resolveAuthenticatedUser(String principalName, String authUsername) {
+        try {
+            java.util.UUID parsedUuid = java.util.UUID.fromString(principalName.trim());
+            return authService.findPorPublicId(parsedUuid);
+        } catch (IllegalArgumentException ignored) {
+            String lookupUsername = (authUsername != null && !authUsername.isBlank())
+                    ? authUsername.trim()
+                    : principalName.trim();
+            return authService.findPorUsername(lookupUsername);
+        }
     }
 
     @Operation(summary = "Verifica o código MFA e finaliza o login")
