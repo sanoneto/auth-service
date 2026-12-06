@@ -128,12 +128,37 @@ public class PasswordVaultServiceImpl implements PasswordVaultService {
         }
     }
 
-    private void assertVaultPermission(String username) {
-        Users user = usersRepository.findByUsername(username.trim().toLowerCase(Locale.ROOT))
+    private Users resolveUser(String principalName) {
+        if (principalName == null || principalName.isBlank()) {
+            throw new ResourceNotFoundException("Utilizador não encontrado.");
+        }
+
+        String trimmed = principalName.trim();
+
+        Optional<Users> byUsername = usersRepository.findByUsername(trimmed.toLowerCase(Locale.ROOT));
+        if (byUsername.isPresent()) {
+            return byUsername.get();
+        }
+
+        try {
+            UUID publicId = UUID.fromString(trimmed);
+            Optional<Users> byPublicId = usersRepository.findByPublicId(publicId);
+            if (byPublicId.isPresent()) {
+                return byPublicId.get();
+            }
+        } catch (IllegalArgumentException ignored) {
+            // Não é um UUID válido; tenta por email
+        }
+
+        return usersRepository.findByEmailIgnoreCase(trimmed)
                 .orElseThrow(() -> new ResourceNotFoundException("Utilizador não encontrado."));
+    }
+
+    private Users assertVaultPermission(String principalName) {
+        Users user = resolveUser(principalName);
 
         if (user.getRole() == UserRole.ADMIN) {
-            return;
+            return user;
         }
 
         List<String> modules = user.getAllowedModules();
@@ -151,12 +176,11 @@ public class PasswordVaultServiceImpl implements PasswordVaultService {
                 .anyMatch(m -> m.trim().equalsIgnoreCase(GROUP_NAME));
 
         if (hasExplicitSubmodule || hasLegacyGroup || hasActiveVaultSubscription(user)) {
-            return;
+            return user;
         }
 
         throw new AccessDeniedException("Acesso ao Cofre de Senhas não atribuído.");
     }
-
     private VaultEntryResponse toResponse(PasswordVaultEntry entity) {
         return new VaultEntryResponse(
                 entity.getPublicId(),
@@ -174,21 +198,20 @@ public class PasswordVaultServiceImpl implements PasswordVaultService {
 
     @Override
     public List<VaultEntryResponse> listMyEntries(String username) {
-        assertVaultPermission(username);
+        Users user = assertVaultPermission(username);
         return vaultRepository
-                .findAllByOwnerUsernameIgnoreCaseOrderByFavoriteDescUpdatedAtDesc(username)
+                .findAllByOwnerUsernameIgnoreCaseOrderByFavoriteDescUpdatedAtDesc(user.getUsername())
                 .stream()
                 .map(this::toResponse)
                 .toList();
     }
-
     @Override
     @Transactional
     public VaultEntryResponse createEntry(String username, VaultEntryRequest request) {
-        assertVaultPermission(username);
+        Users user = assertVaultPermission(username);
 
         PasswordVaultEntry entry = new PasswordVaultEntry();
-        entry.setOwnerUsername(username);
+        entry.setOwnerUsername(user.getUsername());
         entry.setTitle(request.title().trim());
         entry.setCategory(request.category() != null && !request.category().isBlank()
                 ? request.category().trim()
