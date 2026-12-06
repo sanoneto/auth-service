@@ -539,4 +539,10 @@ public class AuthServiceImpl implements AuthService {
             usersRepository.save(user);
         });
     }
+
+    @Override
+    public Users findPorPublicId(UUID publicId) {
+        return usersRepository.findByPublicId(publicId)
+                .orElseThrow(() -> new ResourceNotFoundException("Utilizador não encontrado para o publicId informado."));
+    }
 }
