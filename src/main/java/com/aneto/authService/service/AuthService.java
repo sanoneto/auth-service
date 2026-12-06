@@ -61,4 +61,5 @@ public interface AuthService {
     String obterTelegramChatId(String username);
 
     void removerChatIdPorBloqueio(String chatId);
+    Users findPorPublicId(UUID publicId);
 }

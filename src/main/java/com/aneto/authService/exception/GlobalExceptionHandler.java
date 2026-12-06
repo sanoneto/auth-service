@@ -18,6 +18,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.client.ResourceAccessException;
+import jakarta.servlet.http.HttpServletRequest;
 
 import java.net.ConnectException;
 import java.util.LinkedHashMap;
@@ -55,16 +56,6 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(errors);
-    }
-
-    @ExceptionHandler(AccessDeniedException.class)
-    public ResponseEntity<?> handleAccessDenied(AccessDeniedException ex) {
-        log.warn("Access denied for authenticated request");
-        Map<String, String> body = new LinkedHashMap<>();
-        body.put("error", "Access Denied");
-        return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(body);
     }
 
     @ExceptionHandler(BadCredentialsException.class)
@@ -149,7 +140,18 @@ public class GlobalExceptionHandler {
         log.error("Erro inesperado: {}", sanitizeLog(e.getMessage()), e);
         return build(HttpStatus.INTERNAL_SERVER_ERROR, "Erro interno do servidor.");
     }
-
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<?> handleAccessDenied(AccessDeniedException ex, HttpServletRequest request) {
+        String safeUri = sanitizePath(request.getRequestURI());
+        String safeQuery = sanitizeLog(request.getQueryString());
+        log.warn("Access denied for authenticated request | method={} uri={} query={} detail={}",
+                request.getMethod(), safeUri, safeQuery, sanitizeLog(ex.getMessage()));
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("error", "Access Denied");
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body);
+    }
     private ResponseEntity<ErrorResponse> build(HttpStatusCode status, String message) {
         return ResponseEntity.status(status)
                 .contentType(MediaType.APPLICATION_JSON)
