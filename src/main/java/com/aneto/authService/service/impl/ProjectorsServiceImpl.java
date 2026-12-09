@@ -12,6 +12,7 @@ import com.aneto.authService.repository.UsersRepository;
 import com.aneto.authService.service.ProjectorsService;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -28,25 +29,32 @@ public class ProjectorsServiceImpl implements ProjectorsService {
     @Override
     @Transactional
     public ProjectResponse saveProjets(ProjectRequest projectRequest) {
+        String normalizedUsername = projectRequest.username().trim();
+        String normalizedProjectName = projectRequest.projectName().trim();
+
         // 1. Validar se o utilizador existe
-        Users users = usersRepository.findByUsername(projectRequest.username())
+        Users users = usersRepository.findByUsername(normalizedUsername)
                 .orElseThrow(() -> new ResourceNotFoundException("Utilizador não existe."));
 
-        // 2. Criar e mapear a entidade
+        // 2. Evitar conflito explícito com uk_project_by_user (username, project_name)
+        if (repository.existsByUsernameAndProjectName(normalizedUsername, normalizedProjectName)) {
+            throw new DataIntegrityViolationException(
+                    "Já existe um projeto com o nome '" + normalizedProjectName + "' para o utilizador '" + normalizedUsername + "'."
+            );
+        }
+
+        // 3. Criar e mapear a entidade (garante users_id via relação Users)
         Projects projects = new Projects();
-        projects.setUsername(projectRequest.username());
-        projects.setProjectName(projectRequest.projectName());
+        projects.setUsername(users.getUsername());
+        projects.setProjectName(normalizedProjectName);
         projects.setRequiredHours(projectRequest.requiredHours());
-
-        // ADICIONADO: Mapear o hourlyRate que vem do DTO
         projects.setHourlyRate(projectRequest.hourlyRate());
-
         projects.setUsers(users);
 
-        // 3. Salvar na BD
+        // 4. Salvar na BD
         Projects savedProject = repository.save(projects);
 
-        // 4. Retornar resposta formatada
+        // 5. Retornar resposta formatada
         return requestMapper.mapToProjectResponse(savedProject);
     }
 

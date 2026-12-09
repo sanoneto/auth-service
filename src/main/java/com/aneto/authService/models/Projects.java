@@ -17,44 +17,42 @@ import java.time.LocalDateTime;
 @Entity
 @IdClass(ProjectId.class)
 @EntityListeners(AuditingEntityListener.class)
-@Table(name = "TB_Projetos", schema = "AUTH")
+@Table(name = "tb_projetos", schema = "auth")
 public class Projects {
 
     @Id
     @NotBlank(message = "Username não pode ser vazio")
+    @Column(name = "username", nullable = false)
     private String username;
 
     @Id
     @NotBlank(message = "Nome do projeto não pode ser vazio")
-    @Column(name = "project_name")
+    @Column(name = "project_name", nullable = false)
     private String projectName;
 
+    @Column(name = "required_hours", nullable = false)
     private Double requiredHours;
 
-    @Column(nullable = false, columnDefinition = "float8 default 1.1")
+    @Column(name = "hourly_rate", nullable = false, columnDefinition = "float8 default 1.1")
     private Double hourlyRate = 1.1;
 
-    // Novo campo para armazenar o valor calculado
+    @Column(name = "total_value")
     private Double totalValue;
 
-    // Campos de Auditoria
-    @CreatedDate
-    @Column(nullable = false, updatable = false)
-    private LocalDateTime createdAt;
-
-    @LastModifiedDate
-    @Column(nullable = false)
-    private LocalDateTime updatedAt;
-
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "username", referencedColumnName = "username", insertable = false, updatable = false)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "users_id", referencedColumnName = "id", nullable = false)
     @JsonBackReference
     @ToString.Exclude
     private Users users;
 
-    /**
-     * Calcula o valor total automaticamente antes de inserir ou atualizar no banco.
-     */
+    @CreatedDate
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private LocalDateTime createdAt;
+
+    @LastModifiedDate
+    @Column(name = "updated_at", nullable = false)
+    private LocalDateTime updatedAt;
+
     @PrePersist
     @PreUpdate
     public void calculateTotalValue() {

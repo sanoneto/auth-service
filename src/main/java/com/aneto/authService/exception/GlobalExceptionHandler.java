@@ -102,7 +102,21 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ErrorResponse> handleDataIntegrityViolation(DataIntegrityViolationException e) {
-        log.warn("Violação de integridade de dados: {}", sanitizeLog(e.getMessage()));
+        e.getMostSpecificCause();
+        String rootMessage = e.getMostSpecificCause().getMessage();
+        log.warn("Violação de integridade de dados: {}", sanitizeLog(rootMessage));
+
+        String lower = rootMessage.toLowerCase();
+        if (lower.contains("uk_project_by_user") || lower.contains("duplicate key") || lower.contains("23505")) {
+            return build(HttpStatus.CONFLICT, "Já existe um registo com estes dados.");
+        }
+        if (lower.contains("not-null") || lower.contains("23502")) {
+            return build(HttpStatus.BAD_REQUEST, "Existem campos obrigatórios em falta ou inválidos.");
+        }
+        if (lower.contains("foreign key") || lower.contains("23503")) {
+            return build(HttpStatus.BAD_REQUEST, "Referência inválida a utilizador ou recurso relacionado.");
+        }
+
         return build(HttpStatus.CONFLICT, "Os dados já existem ou violam uma restrição.");
     }
 
