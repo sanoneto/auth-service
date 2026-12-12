@@ -8,7 +8,9 @@ import com.aneto.authService.dto.response.LoginResponse;
 import com.aneto.authService.dto.response.UserNotificationContactDTO;
 import com.aneto.authService.mapper.RequestMapper;
 import com.aneto.authService.models.Users;
+import com.aneto.authService.security.JwtAuthenticationFilter.VerifiedSession;
 import com.aneto.authService.service.AuthService;
+import com.aneto.authService.service.JwtTokenService;
 import com.corundumstudio.socketio.SocketIOServer;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
@@ -36,6 +38,7 @@ public class AuthController {
 
     private final AuthenticationManager authenticationManager;
     private final AuthService authService;
+    private final JwtTokenService sessions;
     private final SocketIOServer socketIOServer;
     private final RequestMapper requestMapper;
 
@@ -67,38 +70,17 @@ public class AuthController {
 
     @Operation(summary = "Realiza o logout do utilizador")
     @PostMapping("/logout/{publicId}")
-    public ResponseEntity<?> logout(
-            @PathVariable String publicId,
-            @RequestHeader(value = "X-User-Name", required = false) String authUsername,
-            Authentication authentication) {
-
-        if (authentication == null || authentication.getName() == null || authentication.getName().isBlank()) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Sessão não autenticada.");
-        }
-
-        Users usuario = resolveAuthenticatedUser(authentication.getName(), authUsername);
-
-        if (usuario.getPublicId() == null || !usuario.getPublicId().toString().equalsIgnoreCase(publicId)) {
-            log.warn("Utilizador {} tentou fazer logout do publicId {}", usuario.getUsername(), publicId);
+    public ResponseEntity<?> logout(@PathVariable String publicId, Authentication authentication) {
+        if (!(authentication.getDetails() instanceof VerifiedSession session)
+                || !session.accountId().toString().equalsIgnoreCase(publicId)) {
             throw new AccessDeniedException("Não pode terminar a sessão de outro utilizador.");
         }
+        sessions.revoke(session.sessionId(), session.accountId());
 
         socketIOServer.getBroadcastOperations().sendEvent("user_disconnected", publicId);
 
         log.info("Utilizador com PublicID {} realizou logout.", publicId);
         return ResponseEntity.ok("Logout efetuado com sucesso.");
-    }
-
-    private Users resolveAuthenticatedUser(String principalName, String authUsername) {
-        try {
-            java.util.UUID parsedUuid = java.util.UUID.fromString(principalName.trim());
-            return authService.findPorPublicId(parsedUuid);
-        } catch (IllegalArgumentException ignored) {
-            String lookupUsername = (authUsername != null && !authUsername.isBlank())
-                    ? authUsername.trim()
-                    : principalName.trim();
-            return authService.findPorUsername(lookupUsername);
-        }
     }
 
     @Operation(summary = "Verifica o código MFA e finaliza o login")
