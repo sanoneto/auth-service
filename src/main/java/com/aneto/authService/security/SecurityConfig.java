@@ -1,5 +1,6 @@
 package com.aneto.authService.security;
 
+import com.aneto.authService.service.JwtTokenService;
 import com.aneto.authService.service.impl.CustomUserDetailsService;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -34,7 +35,7 @@ public class SecurityConfig {
 
     private final CustomUserDetailsService customUserDetailsService;
     private final JwtTokenUtil jwtTokenUtil;
-    private final GatewayAuthFilter gatewayAuthFilter;
+    private final JwtTokenService sessions;
 
     @Value("${internal.api-key:}")
     private String internalKey;
@@ -78,10 +79,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/profile/image/**").permitAll()
                         .anyRequest().authenticated()
                 )
-                .addFilterBefore(new JwtAuthenticationFilter(jwtTokenUtil),
+                .addFilterBefore(new JwtAuthenticationFilter(jwtTokenUtil, sessions),
                         UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(new InternalKeyFilter(internalKey), JwtAuthenticationFilter.class)
-                .addFilterAfter(gatewayAuthFilter, JwtAuthenticationFilter.class);
+                .addFilterBefore(new InternalKeyFilter(internalKey), JwtAuthenticationFilter.class);
 
         return http.build();
     }

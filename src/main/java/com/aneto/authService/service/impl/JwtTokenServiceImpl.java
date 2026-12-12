@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -21,8 +22,8 @@ public class JwtTokenServiceImpl implements JwtTokenService {
 
     @Override
     @Transactional // Garante que o delete e o save ocorrem na mesma transação
-    public void saveToken(String token, String username, Instant issuedAt, Instant expiresAt) {
-        Users user = usersRepository.findByUsername(username)
+    public void saveToken(String token, UUID userPublicId, Instant issuedAt, Instant expiresAt) {
+        Users user = usersRepository.findByPublicId(userPublicId)
                 .orElseThrow(() -> new IllegalStateException("Usuário não encontrado"));
 
         // 1. LIMPEZA: Remove todos os tokens antigos do utilizador.
@@ -41,6 +42,11 @@ public class JwtTokenServiceImpl implements JwtTokenService {
         jwtToken.setUsers(user);
 
         jwtTokenRepository.save(jwtToken);
+    }
+
+    @Override
+    public void revoke(UUID sessionId, UUID accountId) {
+        jwtTokenRepository.revoke(sessionId, accountId);
     }
 
     @Override

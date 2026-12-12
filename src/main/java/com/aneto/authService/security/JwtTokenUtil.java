@@ -13,6 +13,8 @@ import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
 import java.util.function.Function;
 
 @Component
@@ -40,32 +42,15 @@ public class JwtTokenUtil {
         log.info("JwtTokenUtil inicializado com sucesso.");
     }
 
-    public String generateToken(String username, List<String> roles, String userPublicId) {
-        if (finalKey == null) {
-            throw new IllegalStateException("Chave JWT não inicializada.");
-        }
-
-        var builder = Jwts.builder()
-                .setSubject(username)
-                .claim(ROLES_CLAIM, roles);
-
-        if (userPublicId != null && !userPublicId.isBlank()) {
-            builder.claim(USER_PUBLIC_ID_CLAIM, userPublicId.trim());
-        }
-
-        return builder
-                .setIssuedAt(new Date())
-                .setExpiration(new Date(System.currentTimeMillis() + expiration))
-                .signWith(finalKey)
-                .compact();
-    }
-    public String generateToken(String username, List<String> roles) {
+    public String generateToken(String username, UUID userPublicId, List<String> roles) {
         if (finalKey == null) {
             throw new IllegalStateException("Chave JWT não inicializada.");
         }
 
         return Jwts.builder()
                 .setSubject(username)
+                .setId(UUID.randomUUID().toString())
+                .claim(USER_PUBLIC_ID_CLAIM, Objects.requireNonNull(userPublicId).toString())
                 .claim(ROLES_CLAIM, roles)
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + expiration))

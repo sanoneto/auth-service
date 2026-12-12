@@ -373,12 +373,12 @@ public class AuthServiceImpl implements AuthService {
     public String saveToken(Users users) {
         String roleName = users.getRole() != null ? users.getRole().name() : "USER";
         List<String> roles = List.of(roleName);
-        String publicIdStr = users.getPublicId() != null ? users.getPublicId().toString() : null;
+        UUID publicId = users.getPublicId();
 
-        String token = jwtTokenUtil.generateToken(users.getUsername(), roles, publicIdStr);
+        String token = jwtTokenUtil.generateToken(users.getUsername(), publicId, roles);
         jwtTokenService.saveToken(
                 token,
-                users.getUsername(),
+                publicId,
                 Instant.now(),
                 Instant.now().plusMillis(jwtTokenUtil.getExpirationMillis())
         );
