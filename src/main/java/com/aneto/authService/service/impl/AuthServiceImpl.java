@@ -80,11 +80,6 @@ public class AuthServiceImpl implements AuthService {
     @Value("${url.front-end}")
     String FRONTEND_BASE_URL;
 
-    @Value("${codes.especialista}")
-    private String CODEESPECIALISTA;
-
-    @Value("${codes.admin}")
-    private String CODEADMIN;
 
     @Value("${google.client-id}")
     private String googleClientId;
@@ -112,20 +107,15 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public RegistrationResponse registrarUsers(UserCredentialsRequest request) {
+        // Elevated roles are assigned only through the authenticated administration flow.
+        if (request.role() != UserRole.USER && request.role() != UserRole.ESTAGIARIO) {
+            throw new SecurityException("Este perfil requer atribui\u00e7\u00e3o administrativa.");
+        }
         if (existeUsers(request.username())) {
-            throw new ConflictException("O nome de utilizador já está em uso.");
+            throw new ConflictException("O nome de utilizador j\u00e1 est\u00e1 em uso.");
         }
-
-        UserRole roleSolicitada = request.role();
-        if (roleSolicitada == UserRole.ADMIN && !CODEADMIN.equals(request.inviteCode())) {
-            throw new SecurityException("Código de autorização inválido para ADMINISTRADOR.");
-        }
-
-        if (roleSolicitada.name().equals("ESPECIALISTA") && !CODEESPECIALISTA.equals(request.inviteCode())) {
-            throw new SecurityException("Código de autorização inválido para ESPECIALISTA.");
-        }
-
         Users users = requestMapper.mapToLogin(request);
+        users.setRole(request.role());
         users.setPassword(passwordEncoder.encode(users.getPassword()));
 
         String vCode = String.format("%06d", new java.security.SecureRandom().nextInt(999999));
