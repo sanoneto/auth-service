@@ -3,15 +3,17 @@ package com.aneto.authService.service;
 
 
 import com.aneto.authService.models.JwtToken;
-import com.aneto.authService.models.Users;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 
 public interface JwtTokenService {
-    void saveToken(String token, String username, Instant issuedAt, Instant expiresAt);
+    void saveToken(String token, UUID userPublicId, Instant issuedAt, Instant expiresAt);
 
     Optional<JwtToken> findByToken(String token);
+
+    void revoke(UUID sessionId, UUID accountId);
 
 
     // (opcionalmente) utilitário para checar expirado
