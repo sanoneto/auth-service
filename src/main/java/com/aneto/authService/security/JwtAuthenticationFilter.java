@@ -33,7 +33,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (header != null && header.startsWith("Bearer ")) {
             SecurityContextHolder.clearContext();
             try {
-                authenticate(header.substring(7));
+                SecurityContextHolder.getContext().setAuthentication(verify(header.substring(7)));
             } catch (JwtException | IllegalArgumentException invalid) {
                 // Invalid sessions leave the request anonymous.
             } catch (DataAccessException unavailable) {
@@ -44,29 +44,29 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         chain.doFilter(request, response);
     }
 
-    private void authenticate(String bearer) {
+    public UsernamePasswordAuthenticationToken verify(String bearer) {
         var claims = jwtTokenUtil.extractClaim(bearer, value -> value);
         if (claims.getExpiration() == null || claims.getSubject() == null || claims.getSubject().isBlank()
-                || !(claims.get("roles") instanceof List<?> roles)) return;
+                || !(claims.get("roles") instanceof List<?> roles)) return null;
 
         var session = sessions.validateToken(bearer).orElse(null);
-        if (session == null) return;
+        if (session == null) return null;
         var account = session.getUsers();
-        if (account.getPublicId() == null || !account.isEnabled() || account.getRole() == null) return;
+        if (account.getPublicId() == null || !account.isEnabled() || account.getRole() == null) return null;
         String publicId = claims.get("userPublicId", String.class);
         if (claims.containsKey("userPublicId")
-                && !account.getPublicId().toString().equalsIgnoreCase(publicId)) return;
+                && !account.getPublicId().toString().equalsIgnoreCase(publicId)) return null;
 
         String authorizedRole = "ROLE_" + account.getRole().name();
         boolean matchesRole = roles.stream().filter(String.class::isInstance).map(String.class::cast)
                 .map(role -> role.trim().toUpperCase(Locale.ROOT))
                 .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role)
                 .anyMatch(authorizedRole::equals);
-        if (!matchesRole) return;
+        if (!matchesRole) return null;
 
         var principal = new UsernamePasswordAuthenticationToken(account.getUsername(), null,
                 List.of(new SimpleGrantedAuthority(authorizedRole)));
         principal.setDetails(new VerifiedSession(account.getPublicId(), session.getPublicId()));
-        SecurityContextHolder.getContext().setAuthentication(principal);
+        return principal;
     }
 }
