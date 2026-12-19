@@ -35,7 +35,13 @@ public class SocketIOConfig {
 
         // Habilita explicitamente os transportes
         config.setTransports(Transport.WEBSOCKET, Transport.POLLING);
-        config.setAllowCustomRequests(true);
+        config.setAllowCustomRequests(false);
+        config.setAuthorizationListener(data -> {
+            boolean valid = allowedOrigin.equals(data.getHttpHeaders().get("Origin"))
+                    && "4".equals(data.getSingleUrlParam("EIO"))
+                    && data.getSingleUrlParam("token") == null;
+            return new com.corundumstudio.socketio.AuthorizationResult(valid);
+        });
 
         // Melhora a compatibilidade com o handshake v4
         config.setUpgradeTimeout(10000);

@@ -8,8 +8,10 @@ import com.aneto.authService.dto.response.LoginResponse;
 import com.aneto.authService.dto.response.UserNotificationContactDTO;
 import com.aneto.authService.mapper.RequestMapper;
 import com.aneto.authService.models.Users;
+import com.aneto.authService.security.JwtAuthenticationFilter.VerifiedSession;
 import com.aneto.authService.service.AuthService;
-import com.corundumstudio.socketio.SocketIOServer;
+import com.aneto.authService.service.JwtTokenService;
+import com.aneto.authService.socket.SocketHandler;
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -36,7 +38,8 @@ public class AuthController {
 
     private final AuthenticationManager authenticationManager;
     private final AuthService authService;
-    private final SocketIOServer socketIOServer;
+    private final JwtTokenService sessions;
+    private final SocketHandler presence;
     private final RequestMapper requestMapper;
 
     @Operation(summary = "Autentica um usuário")
@@ -58,7 +61,7 @@ public class AuthController {
 
         String token = authService.saveToken(usuario);
 
-        socketIOServer.getBroadcastOperations().sendEvent("user_connected", usuario.getPublicId());
+        presence.notifyAdmins("user_connected", usuario.getPublicId());
 
         String message = "Logado";
         log.info("Utilizador com numeroSocio {} realizou login com o numero .", usuario.getNumeroSocio());
@@ -67,38 +70,17 @@ public class AuthController {
 
     @Operation(summary = "Realiza o logout do utilizador")
     @PostMapping("/logout/{publicId}")
-    public ResponseEntity<?> logout(
-            @PathVariable String publicId,
-            @RequestHeader(value = "X-User-Name", required = false) String authUsername,
-            Authentication authentication) {
-
-        if (authentication == null || authentication.getName() == null || authentication.getName().isBlank()) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Sessão não autenticada.");
-        }
-
-        Users usuario = resolveAuthenticatedUser(authentication.getName(), authUsername);
-
-        if (usuario.getPublicId() == null || !usuario.getPublicId().toString().equalsIgnoreCase(publicId)) {
-            log.warn("Utilizador {} tentou fazer logout do publicId {}", usuario.getUsername(), publicId);
+    public ResponseEntity<?> logout(@PathVariable String publicId, Authentication authentication) {
+        if (!(authentication.getDetails() instanceof VerifiedSession session)
+                || !session.accountId().toString().equalsIgnoreCase(publicId)) {
             throw new AccessDeniedException("Não pode terminar a sessão de outro utilizador.");
         }
+        sessions.revoke(session.sessionId(), session.accountId());
 
-        socketIOServer.getBroadcastOperations().sendEvent("user_disconnected", publicId);
+        presence.notifyAdmins("user_disconnected", publicId);
 
         log.info("Utilizador com PublicID {} realizou logout.", publicId);
         return ResponseEntity.ok("Logout efetuado com sucesso.");
-    }
-
-    private Users resolveAuthenticatedUser(String principalName, String authUsername) {
-        try {
-            java.util.UUID parsedUuid = java.util.UUID.fromString(principalName.trim());
-            return authService.findPorPublicId(parsedUuid);
-        } catch (IllegalArgumentException ignored) {
-            String lookupUsername = (authUsername != null && !authUsername.isBlank())
-                    ? authUsername.trim()
-                    : principalName.trim();
-            return authService.findPorUsername(lookupUsername);
-        }
     }
 
     @Operation(summary = "Verifica o código MFA e finaliza o login")
@@ -113,7 +95,7 @@ public class AuthController {
             Users usuario = authService.findPorUsername(username);
             String token = authService.saveToken(usuario);
 
-            socketIOServer.getBroadcastOperations().sendEvent("user_connected", usuario.getPublicId());
+            presence.notifyAdmins("user_connected", usuario.getPublicId());
 
             String message = "Logado";
             log.info("Utilizador com numeroSocio {} realizou login .", usuario.getNumeroSocio());
@@ -231,7 +213,7 @@ public class AuthController {
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> eliminarUtilizador(@PathVariable String publicId) {
         authService.eliminarUtilizador(publicId);
-        socketIOServer.getBroadcastOperations().sendEvent("user_disconnected", publicId);
+        presence.notifyAdmins("user_disconnected", publicId);
         return ResponseEntity.ok("Utilizador eliminado!");
     }
 
@@ -251,7 +233,7 @@ public class AuthController {
     public ResponseEntity<?> googleLogin(@RequestBody Map<String, String> data) {
         LoginResponse response = authService.getLoginResponse(data);
         if (response != null && response.publicId() != null) {
-            socketIOServer.getBroadcastOperations().sendEvent("user_connected", response.publicId());
+            presence.notifyAdmins("user_connected", response.publicId());
         }
         return ResponseEntity.ok(response);
     }
