@@ -1,5 +1,9 @@
 package com.aneto.authService.socket;
 
+import com.aneto.authService.security.JwtAuthenticationFilter;
+import com.aneto.authService.security.JwtTokenUtil;
+import com.aneto.authService.service.JwtTokenService;
+import com.corundumstudio.socketio.AuthTokenResult;
 import com.corundumstudio.socketio.SocketIOClient;
 import com.corundumstudio.socketio.SocketIOServer;
 import com.corundumstudio.socketio.listener.DataListener;
@@ -20,6 +24,34 @@ import java.util.concurrent.ConcurrentHashMap;
 public class SocketHandler {
 
     private final SocketIOServer server;
+    private final JwtTokenUtil jwt;
+    private final JwtTokenService sessions;
+
+    AuthTokenResult authenticate(Object data, SocketIOClient client) {
+        if (data instanceof Map<?, ?> fields && fields.get("token") instanceof String token) {
+            try {
+                var actor = new JwtAuthenticationFilter(jwt, sessions).verify(token);
+                if (actor != null && actor.getDetails() instanceof JwtAuthenticationFilter.VerifiedSession verified) {
+                    client.set("identity", verified.accountId().toString());
+                    client.set("credential", token);
+                    return AuthTokenResult.AuthTokenResultSuccess;
+                }
+            } catch (RuntimeException invalid) {
+                log.debug("Sessão Socket.IO recusada");
+            }
+        }
+        return new AuthTokenResult(false, Map.of("message","Unauthorized"));
+    }
+
+    private boolean admin(SocketIOClient client) {
+        try {
+            var actor = new JwtAuthenticationFilter(jwt, sessions).verify(client.get("credential"));
+            return actor != null && actor.getAuthorities().stream()
+                    .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+        } catch (RuntimeException invalid) {
+            return false;
+        }
+    }
 
     // Armazena as sessões ativas. Key: publicId
     private static final Map<String, SocketUserSession> onlineUsers = new ConcurrentHashMap<>();
@@ -49,20 +81,31 @@ public class SocketHandler {
     }
 
     private void setupListeners() {
-        // --- REGISTO DE UTILIZADOR ---
+        var presence = server.addNamespace("/presence");
+        presence.addAuthTokenListener(this::authenticate);
+        presence.addConnectListener(client -> {
+            String id = client.get("identity");
+            if (id == null) {
+                client.disconnect();
+                return;
+            }
+            if (admin(client)) client.joinRoom("presence-admin");
+            registerUser(client, id);
+        });
         // "register" é o evento emitido pelo frontend (services/socket.js); "register_user" mantém-se por compatibilidade
         DataListener<String> registerListener = (client, publicId, ackRequest) -> registerUser(client, publicId);
-        server.addEventListener("register", String.class, registerListener);
-        server.addEventListener("register_user", String.class, registerListener);
+        presence.addEventListener("register", String.class, registerListener);
+        presence.addEventListener("register_user", String.class, registerListener);
 
         // --- PEDIDO DE LISTA ONLINE ---
-        server.addEventListener("request_online_users", String.class, (client, data, ackRequest) -> {
+        presence.addEventListener("request_online_users", String.class, (client, data, ackRequest) -> {
+            if (!admin(client)) return;
             Collection<SocketUserSession> sessions = onlineUsers.values();
             client.sendEvent("get_online_users_details", sessions);
         });
 
         // --- DESCONEXÃO ---
-        server.addDisconnectListener(client -> {
+        presence.addDisconnectListener(client -> {
             String publicId = client.get("publicId");
             if (publicId != null) {
                 SocketUserSession session = onlineUsers.get(publicId);
@@ -70,13 +113,14 @@ public class SocketHandler {
                 if (session != null && session.getSessionId().equals(client.getSessionId())) {
                     onlineUsers.remove(publicId);
                     log.info("Utilizador desconectado: {} [Session: {}]", publicId, client.getSessionId());
-                    server.getBroadcastOperations().sendEvent("user_disconnected", publicId);
+                    notifyAdmins("user_disconnected", publicId);
                 }
             }
         });
     }
 
     private void registerUser(SocketIOClient client, String publicId) {
+        if (publicId == null || !publicId.equals(client.get("identity")) || client.get("publicId") != null) return;
         String userAgent = client.getHandshakeData().getHttpHeaders().get("User-Agent");
         String deviceDetail = parseUserAgent(userAgent);
 
@@ -87,12 +131,19 @@ public class SocketHandler {
         client.set("publicId", publicId);
 
         log.info("Utilizador conectado: {} [Device: {}] [Session: {}]", publicId, deviceDetail, client.getSessionId());
-        server.getBroadcastOperations().sendEvent("user_connected", publicId);
+        notifyAdmins("user_connected", publicId);
     }
 
     // Método útil para enviar eventos a todos os clientes a partir de outros pontos do sistema
     public void sendToAll(String event, Object data) {
-        server.getBroadcastOperations().sendEvent(event, data);
+        notifyAdmins(event, data);
+    }
+
+    public void notifyAdmins(String event, Object data) {
+        for (var client : server.getNamespace("/presence").getRoomOperations("presence-admin").getClients()) {
+            if (admin(client)) client.sendEvent(event, data);
+            else client.disconnect();
+        }
     }
 
     private String parseUserAgent(String ua) {
